@@ -636,6 +636,13 @@ def format_report(evaluation: dict, tier: SaleTier) -> str:
     return "\n".join(lines)
 
 
+# Set when an SMTP send fails, so main() can exit non-zero. A run whose email
+# never left must not show green: the scheduled backup run skips itself on a
+# green "Run monitor" step, and a red run gets GitHub's own failure email,
+# which arrives even when our sending account is what broke.
+EMAIL_FAILED = False
+
+
 def send_email(subject: str, html_body: str, fallback_text: str = "") -> bool:
     """Send one HTML email. Returns True on success.
 
@@ -665,6 +672,8 @@ def send_email(subject: str, html_body: str, fallback_text: str = "") -> bool:
         print("📧 Email sent!")
         return True
     except Exception as e:
+        global EMAIL_FAILED
+        EMAIL_FAILED = True
         print(f"❌ Failed to send email: {e}")
         if fallback_text:
             print(fallback_text)
@@ -999,6 +1008,10 @@ def main():
               f"Pass --force to sweep anyway, or --eval-only to re-evaluate cached data.")
 
     conn.close()
+
+    if EMAIL_FAILED:
+        print("❌ An email failed to send — exiting non-zero so the run shows as failed.")
+        sys.exit(1)
 
 
 if __name__ == "__main__":
