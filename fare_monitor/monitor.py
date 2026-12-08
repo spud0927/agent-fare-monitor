@@ -68,9 +68,12 @@ ROUTES = [
         "days": {0, 1, 2, 3},   # Mon-Thu
         "nights": None,
         "price_guidance": (
-            "One-way Southwest nonstop, sampled Jan 2027: $144 (Wed) to $320 (Sun), "
-            "Tue-Thu mostly $144-$243. Excellent under $110; good $110-$140; "
-            "average $140-$200; not worth flagging over $200."
+            "One-way Southwest nonstop, Google Flights calendar for Jan-Feb 2027 "
+            "(seen 2026-12-08): fares sit on fixed steps — $129, $144, $159, $169, "
+            "$179, $199, then $209+. $129 was the floor (only a few Feb Tue/Wed); "
+            "$144 is the most common Mon-Thu price, so $144 alone is not a deal. "
+            "Excellent: $129 or less. Good: $144 on a date that usually prices "
+            "higher. Average: $144-$199. Not worth flagging: over $199."
         ),
     },
     {
