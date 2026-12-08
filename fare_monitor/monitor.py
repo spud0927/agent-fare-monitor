@@ -52,6 +52,9 @@ from enum import Enum
 #   nights: None for one-way, or a number for a round trip of that many nights
 #   price_guidance: starting benchmarks for this route; history outweighs them
 #                   once a few weeks have accumulated
+#   only_if_cheaper_than (optional): a backup airport. Its fares are flagged
+#                   only when they beat the named route's cheapest fare on the
+#                   same date by at least min_saving dollars
 # Order is priority: when quota is short, later routes are dropped first.
 #
 # Every departure date is one search, round trip or not, and the whole sweep
@@ -80,6 +83,8 @@ ROUTES = [
         "origin": "TPA", "destination": "SAN",
         "days": {1},            # Tue
         "nights": None,
+        # TPA is 30-40 min further than MCO from Davenport, so it has to earn it.
+        "only_if_cheaper_than": {"route": "MCO-SAN:OW", "min_saving": 50},
         "price_guidance": (
             "One-way Southwest nonstop, Google Flights calendar for Jan-Feb 2027 "
             "(seen 2026-12-08): fares step $109, $129, $154, $169, $184, $204+. "
@@ -111,6 +116,13 @@ def route_label(route: dict) -> str:
 
 
 ROUTE_BY_KEY = {route_key(r): r for r in ROUTES}
+
+# A misspelled backup rule would silently switch that airport off, so fail loudly.
+for _r in ROUTES:
+    _rule = _r.get("only_if_cheaper_than")
+    if _rule and _rule["route"] not in ROUTE_BY_KEY:
+        raise ValueError(f"{route_key(_r)}: only_if_cheaper_than names unknown route "
+                         f"{_rule['route']!r}; known: {sorted(ROUTE_BY_KEY)}")
 MONITOR_TITLE = " · ".join(route_label(r) for r in ROUTES)
 
 BASE_DIR = Path(__file__).parent
@@ -542,7 +554,11 @@ pricing rhythm deeply. Only nonstop Southwest flights were searched.
 
 Each fare option carries a "route" key. Evaluate every route against ITS OWN
 history and benchmarks — never compare prices across routes, and never compare
-a one-way fare with a round-trip one. Where a route is one-way, the user prices
+a one-way fare with a round-trip one. The one exception is a backup airport
+(listed under "Backup airport comparisons" in the message): flag its fares ONLY
+on dates where the comparison marks it worth_it, and say how much it saves over
+the main airport. On other dates, don't put the backup route in top_deals at
+all, however good it looks against its own history. Where a route is one-way, the user prices
 the return by hand once an outbound looks good, so judge the outbound alone.
 The routes are listed in priority order; the first is the user's main airport.
 
@@ -676,6 +692,31 @@ def evaluate_with_llm(
             "flights": slimmed[:8],  # top 8 cheapest per date pair
         })
 
+    # Backup-airport check, computed here rather than left to the LLM's
+    # arithmetic: for each date both routes were searched, the saving of the
+    # backup's cheapest fare over the main route's cheapest.
+    cheapest = {(t["route"], t["depart_date"]): t["flights"][0]["price"]
+                for t in trimmed if t["flights"]}
+    comparisons = []
+    for r in ROUTES:
+        rule = r.get("only_if_cheaper_than")
+        if not rule:
+            continue
+        key = route_key(r)
+        for (rk, d), price in sorted(cheapest.items()):
+            main = cheapest.get((rule["route"], d))
+            if rk != key or main is None:
+                continue
+            comparisons.append({
+                "date": d, "backup_route": key, "backup_price": price,
+                "main_route": rule["route"], "main_price": main,
+                "saving": main - price, "min_saving": rule["min_saving"],
+                "worth_it": main - price >= rule["min_saving"],
+            })
+    comparison_block = (
+        f"\n## Backup airport comparisons (same-date cheapest fares)\n"
+        f"{json.dumps(comparisons, indent=2)}\n" if comparisons else "")
+
     user_msg = f"""Today is {date.today().strftime('%A, %Y-%m-%d')} — this is the {config['label']} scan.
 
 ## Historical fare data for this tier ({tier.value}), by route
@@ -683,7 +724,7 @@ def evaluate_with_llm(
 
 ## Today's fare options ({len(trimmed)} searches)
 {json.dumps(trimmed, indent=2)}
-
+{comparison_block}
 Evaluate each route's options against that route's own baseline."""
 
     # ── Gemini API call (with retry for free tier flakiness) ──
